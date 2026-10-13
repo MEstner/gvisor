@@ -19,8 +19,9 @@ package kvm
 
 import (
 	"fmt"
-	"gvisor.dev/gvisor/pkg/log"
+
 	"gvisor.dev/gvisor/pkg/abi/linux"
+	"gvisor.dev/gvisor/pkg/log"
 	"gvisor.dev/gvisor/pkg/ring0"
 	"gvisor.dev/gvisor/pkg/sentry/arch"
 )
@@ -56,15 +57,15 @@ func updateGlobalOnce(fd int) error {
 	err := updateSystemValues(int(fd))
 	ring0.Init()
 	log.Infof(
-	"RISC-V ADDRESS WIDTHS: virtual=%d physical=%d",
-	ring0.VirtualAddressBits,
-	ring0.PhysicalAddressBits,
-)
+		"RISC-V ADDRESS WIDTHS: virtual=%d physical=%d",
+		ring0.VirtualAddressBits,
+		ring0.PhysicalAddressBits,
+	)
 	// The linux.Task represents the possible largest task size, which the UserspaceSize shouldn't be larger than.
 	if linux.TaskSize < ring0.UserspaceSize {
 		return fmt.Errorf("unsupported page-table size: Linux TaskSize=%#x, KVM UserspaceSize=%#x",
-		linux.TaskSize,
-		ring0.UserspaceSize)
+			linux.TaskSize,
+			ring0.UserspaceSize)
 	}
 	physicalInit()
 	return err
@@ -77,20 +78,13 @@ func updateGlobalOnce(fd int) error {
 // handleSBIExtTimer handles SBI_EXT_TIMER extension calls.
 // Timer extension allows VS-Mode guests to set timer interrupts.
 func handleSBIExtTimer(funcID uint64, regs *arch.Registers) {
-	// Function IDs within EXT_TIMER:
-	// 0: sbi_set_timer - Set next timer event
-
 	switch funcID {
 	case _SBI_TIMER_SET_TIMER:
-		// Timer value is in A0 (regs[10])
-		// For now, we don't support actual timer emulation
-		// Just return success (0)
-		regs.Regs[10] = 0 // A0 = return value
-		regs.Regs[11] = 0 // A1 = error code
+		regs.Regs[10] = 0
+		regs.Regs[11] = 0
 	default:
-		// Unknown timer function ID
-		regs.Regs[10] = ^uint64(0) // Return -1 (error)
-		regs.Regs[11] = 1          // Error code: not supported
+		regs.Regs[10] = ^uint64(0)
+		regs.Regs[11] = 1
 	}
 }
 
