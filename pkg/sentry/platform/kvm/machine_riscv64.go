@@ -30,6 +30,10 @@ import (
 )
 
 type vCPUArchState struct {
+	// restartAfterSyscall requests a fresh supervisor entry after a forwarded
+	// Linux ecall has returned to the host.
+	restartAfterSyscall bool
+
 	// PCIDs is the set of PCIDs for this vCPU.
 	//
 	// This starts above fixedKernelPCID.

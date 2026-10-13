@@ -259,9 +259,10 @@ TEXT ·Halt(SB),NOSPLIT,$0
 	// Use fixed-width encodings here. The Plan 9 MOV pseudo-instruction was
 	// relaxed to an address ending in 0x6, which makes RISC-V KVM reject the
 	// four-byte MMIO store with EIO.
-	WORD	$0x00001537 // lui a0, 0x1: a0 = 0x1000
-	WORD	$0x00052023 // sw zero, 0(a0)
-	RET
+    WORD $0x080008b7 // lui a7, 0x08000 => a7 = 0x08000000
+    WORD $0x00000813 // addi a6, zero, 0
+    WORD $0x00000073 // ecall
+    RET
 
 TEXT ·kernelExitToSupervisor(SB),NOSPLIT,$0
 	WORD	$0x14021273 // csrrw tp, sscratch, tp

@@ -185,13 +185,14 @@ func bluepillReadyStopGuest(c *vCPU) bool {
 // bluepillArchHandleExit checks architecture specific exitcode.
 //
 //go:nosplit
-func bluepillArchHandleExit(c *vCPU, context unsafe.Pointer) {
+func bluepillArchHandleExit(c *vCPU, context unsafe.Pointer) bool {
 	switch c.runData.exitReason {
 	case _KVM_EXIT_ARM_NISV:
 		bluepillExtDabt(c)
 	default:
 		c.dieAndDumpExitReason(bluepillArchContext(context))
 	}
+	return false
 }
 
 //go:nosplit

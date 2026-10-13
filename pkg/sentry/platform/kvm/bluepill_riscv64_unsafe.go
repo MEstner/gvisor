@@ -33,9 +33,8 @@ import (
 //
 //go:nosplit
 func bluepillArchHandleRunEIO(c *vCPU, context unsafe.Pointer) bool {
-	printHex([]byte("RISC-V treating KVM_RUN EIO as VM exit:"), uint64(c.fd))
-	bluepillGuestExit(c, context)
-	return true
+	printHex([]byte("RISC-V KVM_RUN failed with EIO:"), uint64(c.fd))
+	return false
 }
 
 // fpRegsPtr returns a fpState for the given address.
@@ -167,52 +166,81 @@ func bluepillReadyStopGuest(c *vCPU) bool {
 // This handles RISC-V specific exit reasons including KVM_EXIT_RISCV_SBI
 // for Supervisor Binary Interface calls from VS-Mode guests.
 //
+// Keep architecture-specific exit handling out of bluepillHandler's frame. The
+// latter runs on a signal stack and must remain within Go's nosplit limit.
+//
+//go:noinline
 //go:nosplit
-func bluepillArchHandleExit(c *vCPU, context unsafe.Pointer) {
+func bluepillArchHandleExit(c *vCPU, context unsafe.Pointer) bool {
 	switch c.runData.exitReason {
 	case _KVM_EXIT_RISCV_SBI:
-		// Handle SBI calls from VS-Mode or HS-Mode guests
-		archCtx := bluepillArchContext(context)
-		if handleRiscvSBI(c, archCtx) {
-			// SBI call was handled successfully, continue guest execution
-			return
+		extID := c.runData.data[0]
+		funcID := c.runData.data[1]
+
+		// ring0.Halt requested a return to the host Sentry.
+		if extID == _SBI_EXT_GVISOR &&
+			funcID == _SBI_GVISOR_VMEXIT {
+			c.runData.data[8] = 0 // SBI error.
+			c.runData.data[9] = 0 // SBI value.
+			bluepillGuestExit(c, context)
+			return false
 		}
-		// If SBI call handling failed, die with error
-		c.die(archCtx, "sbi_error")
-		return
+
+		// With the custom forwarding capability enabled, other VS ecalls
+		// are Sentry Linux syscalls, not SBI extension requests. Restore the
+		// actual guest context so sigreturn reexecutes the ecall on the host.
+		captureRiscvSyscall(c)
+		c.restartAfterSyscall = true
+		bluepillGuestExit(c, context)
+		return false
+
 	default:
 		c.die(bluepillArchContext(context), "unknown")
+		return false
 	}
 }
 
-// handleRiscvSBI processes RISC-V Supervisor Binary Interface (SBI) calls.
+// captureRiscvSyscall saves the supervisor register state at the ecall. The
+// shared CPU buffer still contains the entry snapshot and may belong to a
+// different goroutine after the Go scheduler runs in the guest.
 //
-// SBI calls are used by VS-Mode guests to request services from the
-// hypervisor (HS-Mode). Common SBI extensions include:
-// - EXT_TIMER: Set timer interrupts
-// - EXT_IPI: Inter-Processor Interrupts
-// - EXT_RFENCE: Remote TLB fence operations
-// - EXT_HSM: Hart State Management
-//
-// Returns true if the call was handled successfully, false otherwise.
-//
+//go:noinline
 //go:nosplit
-func handleRiscvSBI(c *vCPU, archCtx *arch.SignalContext64) bool {
-	// Extract SBI extension ID from A7 register and function ID from A6
-	// A7 contains the extension ID
-	// A6 contains the function ID
-	// Parameters passed in A0-A5
-	// Return values passed back in A0-A1
+func captureRiscvSyscall(c *vCPU) {
+	regs := c.CPU.Registers()
+	for i := range regs.Regs {
+		reg := kvmOneReg{
+			id:   _KVM_RISCV64_REGS_PC + uint64(i),
+			addr: uint64(uintptr(unsafe.Pointer(&regs.Regs[i]))),
+		}
+		if errno := hostsyscall.RawSyscallErrno(unix.SYS_IOCTL, uintptr(c.fd), _KVM_GET_ONE_REG, uintptr(unsafe.Pointer(&reg))); errno != 0 {
+			throw("get forwarded Linux syscall registers failed")
+		}
+	}
+}
 
-	extID := archCtx.Regs[17]  // a7 register
-	funcID := archCtx.Regs[16] // a6 register
-
-	// Call the main SBI processor
-	// Convert SignalContext regs to arch.Registers format for dispatch
-	regs := (*arch.Registers)(unsafe.Pointer(&archCtx.Regs))
-	processSBICall(extID, funcID, regs)
-
-	return true
+// restartRiscvGuest resumes through the supervisor entry trampoline on the
+// next bluepill. Linux completes the pending SBI return by advancing PC by four
+// bytes before entering, so program the trampoline PC minus one instruction.
+//
+//go:noinline
+//go:nosplit
+func restartRiscvGuest(c *vCPU, context *arch.SignalContext64) {
+	value := uint64(ring0.AddrOfStart()) - 4
+	reg := kvmOneReg{id: _KVM_RISCV64_REGS_PC, addr: uint64(uintptr(unsafe.Pointer(&value)))}
+	if errno := hostsyscall.RawSyscallErrno(unix.SYS_IOCTL, uintptr(c.fd), _KVM_SET_ONE_REG, uintptr(unsafe.Pointer(&reg))); errno != 0 {
+		throw("reset guest entry PC failed")
+	}
+	value = context.Regs[4]
+	reg.id = _KVM_RISCV64_REGS_TP
+	if errno := hostsyscall.RawSyscallErrno(unix.SYS_IOCTL, uintptr(c.fd), _KVM_SET_ONE_REG, uintptr(unsafe.Pointer(&reg))); errno != 0 {
+		throw("reset guest entry TP failed")
+	}
+	value = uint64(uintptr(unsafe.Pointer(&c.CPU)) | ring0.KernelStartAddress)
+	reg.id = _KVM_RISCV64_REGS_SSCRATCH
+	if errno := hostsyscall.RawSyscallErrno(unix.SYS_IOCTL, uintptr(c.fd), _KVM_SET_ONE_REG, uintptr(unsafe.Pointer(&reg))); errno != 0 {
+		throw("reset guest sscratch failed")
+	}
 }
 
 // captureMMIOExit prints the accepted KVM D-extension state at unexpected MMIO

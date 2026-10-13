@@ -55,11 +55,14 @@ func bluepillArchEnter(context *arch.SignalContext64) (c *vCPU) {
 	debugEnterTP = context.Regs[4]
 	c = vCPUPtr(uintptr(context.Regs[11]))
 	regs := c.CPU.Registers()
-	regs.Regs = context.Regs
-
-	// TODO(riscv64): sstatus CSR manipulation needs a separate field
-	// since PtraceRegs.Regs only has 32 entries (matching user_regs_struct).
-	// KVM on riscv64 is not yet functional.
+	// Avoid a bulk-copy temporary on the nosplit signal-handler stack.
+	for i := range context.Regs {
+		regs.Regs[i] = context.Regs[i]
+	}
+	if c.restartAfterSyscall {
+		restartRiscvGuest(c, context)
+		c.restartAfterSyscall = false
+	}
 
 	return
 }
@@ -74,12 +77,15 @@ func bluepillArchExit(c *vCPU, context *arch.SignalContext64) {
 	debugExitA0 = regs.Regs[10]
 	debugExitSP = regs.Regs[2]
 	debugExitTP = regs.Regs[4]
-	context.Regs = regs.Regs
+	// Avoid a bulk array copy here. This function is reached from the nosplit
+	// signal handler, and the compiler's temporary for the bulk copy exceeds the
+	// signal-stack budget when combined with bluepillHandler's frame.
+	for i := range context.Regs {
+		context.Regs[i] = regs.Regs[i]
+	}
 
 	// Nested KVM compatibility mode does not maintain c's FP buffer. Preserve
 	// the host signal frame's existing FP state instead of restoring stale data.
-	printHex([]byte("RISC-V bluepill return PC:"), context.Regs[0])
-	printHex([]byte("RISC-V bluepill return SP:"), context.Regs[2])
 }
 
 // KernelSyscall handles kernel syscalls.

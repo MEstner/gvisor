@@ -16,6 +16,10 @@ package kvm
 
 // KVM ioctls for Riscv64.
 const (
+	// Private capability implemented by this workspace's Linux kernel patch.
+	// This is not an upstream Linux capability assignment.
+	_KVM_CAP_RISCV_EXIT_ON_ALL_VS_ECALLS = 251
+
 	_KVM_GET_ONE_REG = 0x4010aeab
 	_KVM_SET_ONE_REG = 0x4010aeac
 
@@ -168,4 +172,12 @@ const (
 	_SBI_HSM_HART_STOP       = 1
 	_SBI_HSM_HART_GET_STATUS = 2
 	_SBI_HSM_HART_SUSPEND    = 3
+)
+
+const (
+	// Experimental SBI extension used internally to exit from KVM guest mode
+	// back to the host Sentry.
+	_SBI_EXT_GVISOR = 0x08000000
+
+	_SBI_GVISOR_VMEXIT = 0
 )

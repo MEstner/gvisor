@@ -174,8 +174,9 @@ func bluepillReadyStopGuest(c *vCPU) bool {
 // bluepillArchHandleExit checks architecture specific exitcode.
 //
 //go:nosplit
-func bluepillArchHandleExit(c *vCPU, context unsafe.Pointer) {
+func bluepillArchHandleExit(c *vCPU, context unsafe.Pointer) bool {
 	c.dieAndDumpExitReason(bluepillArchContext(context))
+	return false
 }
 
 func addrOfBluepillUserHandler() uintptr

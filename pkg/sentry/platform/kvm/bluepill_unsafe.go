@@ -154,12 +154,7 @@ func bluepillHandler(context unsafe.Pointer) {
 
 	for {
 		hostExitCounter.Increment()
-		printHex([]byte("before KVM_RUN, fd:"), uint64(c.fd))
-
 		errno := hostsyscall.RawSyscallErrno(unix.SYS_IOCTL, uintptr(c.fd), KVM_RUN, 0) // escapes: no.
-		printHex([]byte("after KVM_RUN, errno:"), uint64(errno))
-		printHex([]byte("KVM exit reason:"), uint64(c.runData.exitReason))
-		printHex([]byte("after KVM_RUN, errno:"), uint64(errno))
 
 		switch errno {
 		case 0: // Expected case.
@@ -268,7 +263,9 @@ func bluepillHandler(context unsafe.Pointer) {
 			c.dieAndDumpExitReason(bluepillArchContext(context))
 			return
 		default:
-			bluepillArchHandleExit(c, context)
+			if bluepillArchHandleExit(c, context) {
+				continue // Call KVM_RUN again.
+			}
 			return
 		}
 	}
