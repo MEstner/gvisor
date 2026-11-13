@@ -16,10 +16,6 @@ package kvm
 
 // KVM ioctls for Riscv64.
 const (
-	// Private capability implemented by this workspace's Linux kernel patch.
-	// This is not an upstream Linux capability assignment.
-	_KVM_CAP_RISCV_EXIT_ON_ALL_VS_ECALLS = 251
-
 	_KVM_GET_ONE_REG = 0x4010aeab
 	_KVM_SET_ONE_REG = 0x4010aeac
 

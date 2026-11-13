@@ -34,16 +34,6 @@ import (
 
 // initArchState initializes architecture-specific state.
 func (m *machine) initArchState() error {
-	// VS-mode ecalls otherwise enter Linux's SBI emulation instead of
-	// returning Sentry's Linux syscalls to the host.
-	available, _, errno := unix.RawSyscall(unix.SYS_IOCTL, uintptr(m.fd), KVM_CHECK_EXTENSION, _KVM_CAP_RISCV_EXIT_ON_ALL_VS_ECALLS)
-	if errno != 0 || available == 0 {
-		return fmt.Errorf("RISC-V KVM requires exit-on-all-VS-ecalls capability: available=%d errno=%v", available, errno)
-	}
-	cap := kvmEnableCap{capability: _KVM_CAP_RISCV_EXIT_ON_ALL_VS_ECALLS}
-	if _, _, errno := unix.RawSyscall(unix.SYS_IOCTL, uintptr(m.fd), KVM_ENABLE_CAP, uintptr(unsafe.Pointer(&cap))); errno != 0 {
-		return fmt.Errorf("enable exit-on-all-VS-ecalls: %v", errno)
-	}
 	m.mu.Lock()
 	for i := 0; i < m.maxVCPUs; i++ {
 		m.createVCPU(i)

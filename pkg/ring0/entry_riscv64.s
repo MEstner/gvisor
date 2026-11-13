@@ -248,21 +248,7 @@ TEXT ·storeFpState(SB),NOSPLIT,$0-8
 
 // See kernel.go.
 TEXT ·Halt(SB),NOSPLIT,$0
-	// Trigger MMIO_EXIT/_KVM_HYPERCALL_VMEXIT.
-	//
-	// Using the same approach on ARM64, it will trigger a MMIO-EXIT by writing to
-	// a read-only space
-	//MOV	$·vectors(SB), A0
-	//LOAD_KERNEL_ADDRESS(A0, A0)
-	// Virtual address 0x1000 is mapped by the RISC-V KVM platform to an
-	// intentionally unmapped GPA, causing KVM_EXIT_MMIO.
-	// Use fixed-width encodings here. The Plan 9 MOV pseudo-instruction was
-	// relaxed to an address ending in 0x6, which makes RISC-V KVM reject the
-	// four-byte MMIO store with EIO.
-    WORD $0x080008b7 // lui a7, 0x08000 => a7 = 0x08000000
-    WORD $0x00000813 // addi a6, zero, 0
-    WORD $0x00000073 // ecall
-    RET
+	RET
 
 TEXT ·kernelExitToSupervisor(SB),NOSPLIT,$0
 	WORD	$0x14021273 // csrrw tp, sscratch, tp

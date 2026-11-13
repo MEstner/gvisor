@@ -163,8 +163,8 @@ func bluepillReadyStopGuest(c *vCPU) bool {
 
 // bluepillArchHandleExit checks architecture specific exitcode.
 //
-// This handles RISC-V specific exit reasons including KVM_EXIT_RISCV_SBI
-// for Supervisor Binary Interface calls from VS-Mode guests.
+// No architecture-specific exits are handled until the replacement
+// host syscall interception mechanism is installed.
 //
 // Keep architecture-specific exit handling out of bluepillHandler's frame. The
 // latter runs on a signal stack and must remain within Go's nosplit limit.
@@ -172,32 +172,8 @@ func bluepillReadyStopGuest(c *vCPU) bool {
 //go:noinline
 //go:nosplit
 func bluepillArchHandleExit(c *vCPU, context unsafe.Pointer) bool {
-	switch c.runData.exitReason {
-	case _KVM_EXIT_RISCV_SBI:
-		extID := c.runData.data[0]
-		funcID := c.runData.data[1]
-
-		// ring0.Halt requested a return to the host Sentry.
-		if extID == _SBI_EXT_GVISOR &&
-			funcID == _SBI_GVISOR_VMEXIT {
-			c.runData.data[8] = 0 // SBI error.
-			c.runData.data[9] = 0 // SBI value.
-			bluepillGuestExit(c, context)
-			return false
-		}
-
-		// With the custom forwarding capability enabled, other VS ecalls
-		// are Sentry Linux syscalls, not SBI extension requests. Restore the
-		// actual guest context so sigreturn reexecutes the ecall on the host.
-		captureRiscvSyscall(c)
-		c.restartAfterSyscall = true
-		bluepillGuestExit(c, context)
-		return false
-
-	default:
-		c.die(bluepillArchContext(context), "unknown")
-		return false
-	}
+	c.die(bluepillArchContext(context), "unknown")
+	return false
 }
 
 // captureRiscvSyscall saves the supervisor register state at the ecall. The
