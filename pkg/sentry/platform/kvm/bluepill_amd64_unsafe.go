@@ -175,6 +175,11 @@ func bluepillReadyStopGuest(c *vCPU) bool {
 //
 //go:nosplit
 func bluepillArchHandleExit(c *vCPU, context unsafe.Pointer) bool {
+	if c.runData.exitReason == _KVM_EXIT_DEBUG {
+		logKVMExitReason(c, kvmExitDebugStr)
+		c.die(bluepillArchContext(context), "debug")
+		return false
+	}
 	c.dieAndDumpExitReason(bluepillArchContext(context))
 	return false
 }

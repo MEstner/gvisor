@@ -17,6 +17,11 @@
 
 package ring0
 
+// AddrOfHalt returns the address of the deliberate VM-exit breakpoint.
+//
+//go:nosplit
+func AddrOfHalt() uintptr
+
 // HaltAndResume halts execution and point the pointer to the resume function.
 //
 //go:nosplit
@@ -28,7 +33,7 @@ func HaltAndResume()
 func HaltExceptionAndResume()
 
 //go:nosplit
-func HaltEcallAndResume()	
+func HaltEcallAndResume()
 
 // init initializes architecture-specific state.
 func (k *Kernel) init(maxCPUs int) {

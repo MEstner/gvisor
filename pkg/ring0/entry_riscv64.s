@@ -248,6 +248,14 @@ TEXT ·storeFpState(SB),NOSPLIT,$0-8
 
 // See kernel.go.
 TEXT ·Halt(SB),NOSPLIT,$0
+	// KVM_SET_GUEST_DEBUG routes this breakpoint to KVM_EXIT_DEBUG.
+	WORD $0x00100073 // ebreak
+	RET
+
+// func AddrOfHalt() uintptr
+TEXT ·AddrOfHalt(SB),NOSPLIT,$0-8
+	MOV $·Halt(SB), A0
+	MOV A0, ret+0(FP)
 	RET
 
 TEXT ·kernelExitToSupervisor(SB),NOSPLIT,$0

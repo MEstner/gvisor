@@ -38,22 +38,22 @@ const (
 	PhysicalAddressBits = 39
 
 	/*
-	// DAIF bits:debug, sError, IRQ, FIQ.
-	_PSR_D_BIT      = 0x00000200
-	_PSR_A_BIT      = 0x00000100
-	_PSR_I_BIT      = 0x00000080
-	_PSR_F_BIT      = 0x00000040
-	_PSR_DAIF_SHIFT = 6
-	_PSR_DAIF_MASK  = 0xf << _PSR_DAIF_SHIFT
+		// DAIF bits:debug, sError, IRQ, FIQ.
+		_PSR_D_BIT      = 0x00000200
+		_PSR_A_BIT      = 0x00000100
+		_PSR_I_BIT      = 0x00000080
+		_PSR_F_BIT      = 0x00000040
+		_PSR_DAIF_SHIFT = 6
+		_PSR_DAIF_MASK  = 0xf << _PSR_DAIF_SHIFT
 
-	// PSR bits.
-	_PSR_MODE_EL0t = 0x00000000
-	_PSR_MODE_EL1t = 0x00000004
-	_PSR_MODE_EL1h = 0x00000005
-	_PSR_MODE_MASK = 0x0000000f
+		// PSR bits.
+		_PSR_MODE_EL0t = 0x00000000
+		_PSR_MODE_EL1t = 0x00000004
+		_PSR_MODE_EL1h = 0x00000005
+		_PSR_MODE_MASK = 0x0000000f
 
-	PsrFlagsClear = _PSR_MODE_MASK | _PSR_DAIF_MASK
-	PsrModeMask   = _PSR_MODE_MASK
+		PsrFlagsClear = _PSR_MODE_MASK | _PSR_DAIF_MASK
+		PsrModeMask   = _PSR_MODE_MASK
 	*/
 
 	// KernelFlagsSet should always be set in the kernel.
@@ -96,25 +96,24 @@ const (
 )
 */
 
-
 const (
-	InstructionAccessFault Vector = 0x1
-	IllegalInstruction = 0x2
-	LoadAccessFault Vector = 0x5
-	StoreAccessFault Vector = 0x7
-	EcallFromUser Vector = 0x8
-	InstPageFault Vector = 0xc
-	LoadPageFault Vector = 0xd
-	StorePageFault Vector = 0xf
-	VirtualizationException = 0x9
-	Bounce Vector = 0x18
-	ExtDabt Vector = 0x19
-	Sigbus Vector = 0x1a
-	
+	InstructionAccessFault  Vector = 0x1
+	IllegalInstruction             = 0x2
+	Breakpoint              Vector = 0x3
+	LoadAccessFault         Vector = 0x5
+	StoreAccessFault        Vector = 0x7
+	EcallFromUser           Vector = 0x8
+	InstPageFault           Vector = 0xc
+	LoadPageFault           Vector = 0xd
+	StorePageFault          Vector = 0xf
+	VirtualizationException        = 0x9
+	Bounce                  Vector = 0x18
+	ExtDabt                 Vector = 0x19
+	Sigbus                  Vector = 0x1a
 )
 
 const (
-	SR_FS	= 0x6000
+	SR_FS       = 0x6000
 	SR_FS_DIRTY = 0x6000
-	SR_FS_OFF = 0x0000
+	SR_FS_OFF   = 0x0000
 )

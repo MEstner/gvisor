@@ -26,6 +26,7 @@ import (
 func (*KVM) archSyscallFilters() seccomp.SyscallRules {
 	return seccomp.MakeSyscallRules(map[uintptr]seccomp.SyscallRule{
 		unix.SYS_IOCTL: seccomp.Or{
+			seccomp.PerArg{seccomp.NonNegativeFD{}, seccomp.EqualTo(_KVM_SET_GUEST_DEBUG)},
 			seccomp.PerArg{
 				seccomp.NonNegativeFD{},
 				seccomp.EqualTo(KVM_SET_VCPU_EVENTS),

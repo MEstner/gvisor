@@ -64,6 +64,10 @@ func (m *machine) mapUpperHalf(pageTable *pagetables.PageTables) {
 
 		return true // Keep iterating.
 	})
+	riscvGuestCodeOnce.Do(func() { riscvGuestCodeErr = prepareRiscvGuestCode() })
+	if riscvGuestCodeErr == nil {
+		m.mapRiscvGuestCode(pageTable, true)
+	}
 }
 
 // archPhysicalRegions fills readOnlyGuestRegions and allocates separate

@@ -234,10 +234,6 @@ func bluepillHandler(context unsafe.Pointer) {
 			logKVMExitReason(c, kvmExitHypercallStr)
 			c.die(bluepillArchContext(context), "hypercall")
 			return
-		case _KVM_EXIT_DEBUG:
-			logKVMExitReason(c, kvmExitDebugStr)
-			c.die(bluepillArchContext(context), "debug")
-			return
 		case _KVM_EXIT_HLT:
 			bluepillGuestExit(c, context)
 			return

@@ -71,6 +71,8 @@ go_library(
         "seccomp_mmap_unsafe.go",
         "virtual_map.go",
         "address_space_riscv64.go",
+        "guest_code_riscv64.go",
+        "riscv_instruction.go",
         "bluepill_riscv64.go",
         "bluepill_riscv64.s",
         "bluepill_riscv64_unsafe.go",
@@ -123,6 +125,7 @@ go_test(
         "kvm_test.go",
         "virtual_map_test.go",
         "kvm_riscv64_test.go",
+        "riscv_instruction_test.go",
     ],
     library = ":kvm",
     # FIXME(gvisor.dev/issue/3374): Not working with all build systems.
@@ -161,6 +164,7 @@ go_test(
         "kvm_test.go",
         "virtual_map_test.go",
         "kvm_riscv64_test.go",
+        "riscv_instruction_test.go",
     ],
     library = ":kvm",
     # FIXME(gvisor.dev/issue/3374): Not working with all build systems.

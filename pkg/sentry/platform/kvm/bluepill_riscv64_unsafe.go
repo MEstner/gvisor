@@ -163,8 +163,8 @@ func bluepillReadyStopGuest(c *vCPU) bool {
 
 // bluepillArchHandleExit checks architecture specific exitcode.
 //
-// No architecture-specific exits are handled until the replacement
-// host syscall interception mechanism is installed.
+// Recognized supervisor breakpoints return Sentry to the host; other
+// breakpoints are reflected into the guest exception vector.
 //
 // Keep architecture-specific exit handling out of bluepillHandler's frame. The
 // latter runs on a signal stack and must remain within Go's nosplit limit.
@@ -172,8 +172,70 @@ func bluepillReadyStopGuest(c *vCPU) bool {
 //go:noinline
 //go:nosplit
 func bluepillArchHandleExit(c *vCPU, context unsafe.Pointer) bool {
-	c.die(bluepillArchContext(context), "unknown")
-	return false
+	if c.runData.exitReason != _KVM_EXIT_DEBUG {
+		c.die(bluepillArchContext(context), "unknown")
+		return false
+	}
+	pc := riscvGetRegister(c, _KVM_RISCV64_REGS_PC)
+	mode := riscvGetRegister(c, _KVM_RISCV64_REGS_MODE)
+	if mode == 1 && uintptr(pc)&(ring0.UserspaceSize-1) == ring0.AddrOfHalt() {
+		// Unlike an SBI exit, KVM_EXIT_DEBUG has no completion that advances
+		// PC. Resume past Halt's breakpoint on the next KVM_RUN.
+		riscvSetRegister(c, _KVM_RISCV64_REGS_PC, pc+4)
+		bluepillGuestExit(c, context)
+		return false
+	}
+	if mode == 1 && isRiscvGuestSyscall(uintptr(pc)) {
+		captureRiscvSyscall(c)
+		// Return through the original, unmodified host instruction mapping.
+		regs := c.CPU.Registers()
+		regs.Regs[0] &= uint64(ring0.UserspaceSize - 1)
+		if regs.Regs[17] == ^uint64(0) {
+			regs.Regs[0] += 4 // redpill requests an exit without a host syscall.
+		}
+		c.restartAfterSyscall = true
+		bluepillGuestExit(c, context)
+		return false
+	}
+	// Guest-debug affects VU-mode breakpoints too. Reflect genuine breakpoints
+	// into the guest trap vector, preserving normal application semantics.
+	redirectRiscvBreakpoint(c, pc, mode)
+	return true
+}
+
+//go:nosplit
+func riscvGetRegister(c *vCPU, id uint64) uint64 {
+	var value uint64
+	reg := kvmOneReg{id: id, addr: uint64(uintptr(unsafe.Pointer(&value)))}
+	if errno := hostsyscall.RawSyscallErrno(unix.SYS_IOCTL, uintptr(c.fd), _KVM_GET_ONE_REG, uintptr(unsafe.Pointer(&reg))); errno != 0 {
+		throw("get RISC-V guest register failed")
+	}
+	return value
+}
+
+//go:nosplit
+func riscvSetRegister(c *vCPU, id, value uint64) {
+	reg := kvmOneReg{id: id, addr: uint64(uintptr(unsafe.Pointer(&value)))}
+	if errno := hostsyscall.RawSyscallErrno(unix.SYS_IOCTL, uintptr(c.fd), _KVM_SET_ONE_REG, uintptr(unsafe.Pointer(&reg))); errno != 0 {
+		throw("set RISC-V guest register failed")
+	}
+}
+
+//go:noinline
+//go:nosplit
+func redirectRiscvBreakpoint(c *vCPU, pc, mode uint64) {
+	status := riscvGetRegister(c, _KVM_RISCV64_REGS_SSTATUS)
+	// Trap entry: SPIE = SIE, SIE = 0, SPP = prior privilege.
+	status = (status &^ uint64(0x122)) | ((status & 2) << 4)
+	if mode == 1 {
+		status |= 0x100
+	}
+	riscvSetRegister(c, _KVM_RISCV64_REGS_SSTATUS, status)
+	riscvSetRegister(c, _KVM_RISCV64_REGS_SEPC, pc)
+	riscvSetRegister(c, _KVM_RISCV64_REGS_SCAUSE, 3)
+	riscvSetRegister(c, _KVM_RISCV64_REGS_STVAL, pc)
+	riscvSetRegister(c, _KVM_RISCV64_REGS_MODE, 1)
+	riscvSetRegister(c, _KVM_RISCV64_REGS_PC, riscvGetRegister(c, _KVM_RISCV64_REGS_STVEC)&^3)
 }
 
 // captureRiscvSyscall saves the supervisor register state at the ecall. The
@@ -196,13 +258,12 @@ func captureRiscvSyscall(c *vCPU) {
 }
 
 // restartRiscvGuest resumes through the supervisor entry trampoline on the
-// next bluepill. Linux completes the pending SBI return by advancing PC by four
-// bytes before entering, so program the trampoline PC minus one instruction.
+// next bluepill. Breakpoint exits have no pending SBI completion or PC advance.
 //
 //go:noinline
 //go:nosplit
 func restartRiscvGuest(c *vCPU, context *arch.SignalContext64) {
-	value := uint64(ring0.AddrOfStart()) - 4
+	value := uint64(ring0.AddrOfStart())
 	reg := kvmOneReg{id: _KVM_RISCV64_REGS_PC, addr: uint64(uintptr(unsafe.Pointer(&value)))}
 	if errno := hostsyscall.RawSyscallErrno(unix.SYS_IOCTL, uintptr(c.fd), _KVM_SET_ONE_REG, uintptr(unsafe.Pointer(&reg))); errno != 0 {
 		throw("reset guest entry PC failed")

@@ -34,6 +34,10 @@ import (
 
 // initArchState initializes architecture-specific state.
 func (m *machine) initArchState() error {
+	if riscvGuestCodeErr != nil {
+		return fmt.Errorf("prepare RISC-V guest syscall code: %w", riscvGuestCodeErr)
+	}
+	m.mapRiscvGuestCode(m.kernel.PageTables, false)
 	m.mu.Lock()
 	for i := 0; i < m.maxVCPUs; i++ {
 		m.createVCPU(i)
@@ -44,6 +48,10 @@ func (m *machine) initArchState() error {
 
 // initArchState initializes architecture-specific state.
 func (c *vCPU) initArchState() error {
+	debug := struct{ control, pad uint32 }{control: 1} // KVM_GUESTDBG_ENABLE.
+	if _, _, errno := unix.RawSyscall(unix.SYS_IOCTL, uintptr(c.fd), _KVM_SET_GUEST_DEBUG, uintptr(unsafe.Pointer(&debug))); errno != 0 {
+		return fmt.Errorf("enable RISC-V breakpoint exits: %v", errno)
+	}
 	cpuVirtual := uintptr(unsafe.Pointer(&c.CPU))
 	cpuPhysical, _, cpuOK := translateToPhysical(cpuVirtual)
 	// Install a guest-writable virtual page backed by an otherwise unused GPA.
@@ -423,6 +431,10 @@ func (c *vCPU) SwitchToUser(switchOpts ring0.SwitchOpts, info *linux.SignalInfo)
 		return c.fault(int32(unix.SIGSEGV), info)
 	case ring0.IllegalInstruction:
 		return c.fault(int32(unix.SIGILL), info)
+	case ring0.Breakpoint:
+		*info = linux.SignalInfo{Signo: int32(unix.SIGTRAP), Code: 1} // TRAP_BRKPT.
+		info.SetAddr(switchOpts.Registers.Regs[0])
+		return hostarch.NoAccess, platform.ErrContextSignal
 	case ring0.LoadAccessFault:
 		return c.fault(int32(unix.SIGSEGV), info)
 	case ring0.StoreAccessFault:
