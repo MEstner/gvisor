@@ -16,6 +16,7 @@ package kvm
 
 import (
 	"sync/atomic"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 	"gvisor.dev/gvisor/pkg/hostarch"
@@ -73,7 +74,7 @@ func calculateBluepillFault(physical uintptr) (virtualStart, physicalStart, leng
 }
 
 //go:nosplit
-func (m *machine) mapMemorySlot(virtualStart, physicalStart, length uintptr, readOnly bool) {
+func (m *machine) mapMemorySlot(virtualStart, physicalStart, length uintptr, readOnly, immutable bool) bool {
 	// Set the KVM slot.
 	//
 	// First, we need to acquire the exclusive right to set a slot.  See
@@ -87,14 +88,24 @@ func (m *machine) mapMemorySlot(virtualStart, physicalStart, length uintptr, rea
 	if readOnly {
 		flags |= _KVM_MEM_READONLY
 	}
-	errno := m.setMemoryRegion(int(slot), physicalStart, length, virtualStart, flags)
+	m.slotRegion.slot = slot
+	m.slotRegion.flags = flags
+	m.slotRegion.guestPhysAddr = uint64(physicalStart)
+	m.slotRegion.memorySize = uint64(length)
+	m.slotRegion.userspaceAddr = uint64(virtualStart)
+	errno := hostsyscall.RawSyscallErrno(unix.SYS_IOCTL, uintptr(m.fd), KVM_SET_USER_MEMORY_REGION, uintptr(unsafe.Pointer(&m.slotRegion)))
 	if errno == 0 {
 		// Record the complete physical range represented by this slot.
+		if immutable {
+			atomic.StoreUint32(&m.immutableSlots[slot], 1)
+		}
+		atomic.StoreUint32(&m.usedSlotFlags[slot], flags)
+		atomic.StoreUintptr(&m.usedSlotVirtuals[slot], virtualStart)
 		atomic.StoreUintptr(&m.usedSlotStarts[slot], physicalStart)
 		atomic.StoreUintptr(&m.usedSlotEnds[slot], physicalStart+length)
 
 		m.nextSlot.Store(slot + 1)
-		return
+		return true
 	}
 
 	// Release our slot (still available).
@@ -104,8 +115,8 @@ func (m *machine) mapMemorySlot(virtualStart, physicalStart, length uintptr, rea
 	case unix.EEXIST:
 		// The region already exists. It's possible that we raced with
 		// another vCPU here. We just revert nextSlot and return true,
-		// because this must have been satisfied by some other vCPU.
-		return
+		// because the caller rechecks coverage before retrying.
+		return false
 	case unix.EINVAL:
 		throw("set memory region failed; out of slots")
 	case unix.ENOMEM:
@@ -113,9 +124,12 @@ func (m *machine) mapMemorySlot(virtualStart, physicalStart, length uintptr, rea
 	case unix.EFAULT:
 		throw("set memory region failed: invalid physical range")
 	default:
-		printHex([]byte("set memory region failed:"), uint64(errno))
+		printHex(memorySlotErrorTitle, uint64(errno))
 		throw("set memory region failed: unknown reason")
 	}
 
 	throw("unreachable")
+	return false
 }
+
+var memorySlotErrorTitle = []byte("set memory region failed:")

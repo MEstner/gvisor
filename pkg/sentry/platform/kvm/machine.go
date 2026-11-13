@@ -87,8 +87,16 @@ type machine struct {
 	tscControl bool
 
 	// usedSlots is the set of used physical addresses (not sorted).
-	usedSlotStarts []uintptr
-	usedSlotEnds   []uintptr
+	usedSlotStarts   []uintptr
+	usedSlotEnds     []uintptr
+	usedSlotFlags    []uint32
+	usedSlotVirtuals []uintptr
+	immutableSlots   []uint32
+	slotUpdate       uint32
+	activeRuns       int32
+	runTIDs          []uint64
+	slotRegion       userMemoryRegion
+	slotSplit        slotSplitState
 
 	// useCPUNums indicates whether to enable the use vCPU numbers as CPU numbers.
 	useCPUNums bool
@@ -294,6 +302,7 @@ func newMachine(vm int, config *Config) (*machine, error) {
 	log.Debugf("The maximum number of vCPUs is %d.", m.maxVCPUs)
 	m.vCPUsByTID = make(map[uint64]*vCPU)
 	m.vCPUsByID = make([]*vCPU, m.maxVCPUs)
+	m.runTIDs = make([]uint64, m.maxVCPUs)
 	m.kernel.Init(m.maxVCPUs)
 
 	// Pull the maximum slots.
@@ -312,6 +321,9 @@ func newMachine(vm int, config *Config) (*machine, error) {
 	}
 	m.usedSlotStarts = make([]uintptr, m.maxSlots)
 	m.usedSlotEnds = make([]uintptr, m.maxSlots)
+	m.usedSlotFlags = make([]uint32, m.maxSlots)
+	m.usedSlotVirtuals = make([]uintptr, m.maxSlots)
+	m.immutableSlots = make([]uint32, m.maxSlots)
 
 	// Check TSC Scaling
 	hasTSCControl, errno := hostsyscall.RawSyscall(unix.SYS_IOCTL, uintptr(m.fd), KVM_CHECK_EXTENSION, _KVM_CAP_TSC_CONTROL)
@@ -471,70 +483,83 @@ func (m *machine) mappedSlotEnd(physical uintptr) uintptr {
 	return 0
 }
 
-// mapPhysical checks for the mapping of a physical range, and installs one if
-// not available. This attempts to be efficient for calls in the hot path.
-//
-// This throws on error.
+// nextMappedSlotStart bounds a new slot so it cannot overlap a later slot.
 //
 //go:nosplit
-func (m *machine) mapPhysical(physical, length uintptr) {
-	m.mapPhysicalWithReadOnly(physical, length, false)
+func (m *machine) nextMappedSlotStart(physical, end uintptr) uintptr {
+	n := int(m.nextSlot.Load())
+	if n == int(^uint32(0)) {
+		n = m.maxSlots
+	}
+	for i := 0; i < n; i++ {
+		start := atomic.LoadUintptr(&m.usedSlotStarts[i])
+		if start > physical && start < end {
+			end = start
+		}
+	}
+	return end
 }
 
-// mapPhysicalWithReadOnly maps a physical range. forceReadOnly is used for
-// dynamically created host mappings whose current mmap protection is more
-// accurate than physicalRegion.readOnly.
+//go:nosplit
+func (m *machine) mapPhysical(physical, length uintptr) {
+	m.mapPhysicalMapping(physical, length, false, false)
+}
+
+// mapPhysicalWithReadOnly protects lifetime-stable guest-code copies explicitly.
 //
 //go:nosplit
-func (m *machine) mapPhysicalWithReadOnly(
-	physical, length uintptr,
-	forceReadOnly bool,
-) {
-	requestedEnd := physical + length
+func (m *machine) mapPhysicalWithReadOnly(physical, length uintptr, readOnly bool) {
+	m.mapPhysicalMapping(physical, length, readOnly, false)
+}
 
+// mapPhysicalMapping uses current mmap permissions when hostMapping is true.
+//
+//go:nosplit
+func (m *machine) mapPhysicalMapping(physical, length uintptr, readOnly, hostMapping bool) {
+	requestedEnd := physical + length
 	for physical < requestedEnd {
-		if mappedEnd := m.mappedSlotEnd(physical); mappedEnd != 0 {
+		mappedEnd := m.mappedSlotEnd(physical)
+		if mappedEnd != 0 {
+			if runtime.GOARCH == "riscv64" && (hostMapping || readOnly) {
+				mappedEnd = m.reconcileSlot(physical, requestedEnd, readOnly, !hostMapping && readOnly)
+			}
 			if mappedEnd > requestedEnd {
 				mappedEnd = requestedEnd
 			}
 			physical = mappedEnd
-			continue
+		} else {
+			physical = m.mapNewPhysicalSlot(physical, requestedEnd, readOnly, hostMapping)
 		}
-
-		_, blockPhysicalStart, blockLength, pr :=
-			calculateBluepillFault(physical)
-		if pr == nil {
-			throw("mapPhysical on unknown physical address")
-			panic("unreachable")
-		}
-
-		slotPhysicalStart := physical
-		slotVirtualStart := pr.virtual +
-			(slotPhysicalStart - pr.physical)
-
-		blockEnd := blockPhysicalStart + blockLength
-		slotEnd := blockEnd
-		if slotEnd > requestedEnd {
-			slotEnd = requestedEnd
-		}
-
-		if slotEnd <= slotPhysicalStart {
-			throw("invalid KVM memory slot range")
-			panic("unreachable")
-		}
-
-		if !pr.mmio {
-			readOnly := pr.readOnly || forceReadOnly
-			m.mapMemorySlot(
-				slotVirtualStart,
-				slotPhysicalStart,
-				slotEnd-slotPhysicalStart,
-				readOnly,
-			)
-		}
-
-		physical = slotEnd
 	}
+}
+
+// mapNewPhysicalSlot is kept separate to bound signal-stack use when updating
+// an existing slot, which has a different and deeper call chain.
+//
+//go:noinline
+//go:nosplit
+func (m *machine) mapNewPhysicalSlot(physical, requestedEnd uintptr, readOnly, hostMapping bool) uintptr {
+	_, blockStart, blockLength, pr := calculateBluepillFault(physical)
+	if pr == nil {
+		throw("mapPhysical on unknown physical address")
+		panic("unreachable")
+	}
+	slotEnd := blockStart + blockLength
+	if slotEnd > requestedEnd {
+		slotEnd = requestedEnd
+	}
+	slotEnd = m.nextMappedSlotStart(physical, slotEnd)
+	if slotEnd <= physical {
+		throw("invalid KVM memory slot range")
+		panic("unreachable")
+	}
+	if !pr.mmio {
+		slotReadOnly := readOnly || (!hostMapping && pr.readOnly)
+		if !m.mapMemorySlot(pr.virtual+physical-pr.physical, physical, slotEnd-physical, slotReadOnly, runtime.GOARCH == "riscv64" && !hostMapping && readOnly) {
+			return physical
+		}
+	}
+	return slotEnd
 }
 
 // Destroy frees associated resources.

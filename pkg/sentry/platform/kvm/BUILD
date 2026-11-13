@@ -69,6 +69,7 @@ go_library(
         "physical_map_amd64.go",
         "physical_map_arm64.go",
         "seccomp_mmap_unsafe.go",
+        "slot_permissions.go",
         "virtual_map.go",
         "address_space_riscv64.go",
         "guest_code_riscv64.go",

@@ -53,7 +53,10 @@
 #define PTRACE_T4	(PTRACE_REGS + 29*8)
 #define PTRACE_T5	(PTRACE_REGS + 30*8)
 #define PTRACE_T6	(PTRACE_REGS + 31*8)
-#define PTRACE_ORIGA0	(PTRACE_REGS + 32*8)
+// linux.PtraceRegs contains exactly 32 words. orig_a0 belongs to Linux's
+// internal pt_regs, not its user_regs_struct ABI. Context64.SyscallSaveOrig
+// saves a0 separately; writing word 32 here would overwrite the following
+// floating-point slice pointer in both arch.State and CPU.
 
 // LOAD_KERNEL_ADDRESS loads a kernel address.
 #define LOAD_KERNEL_ADDRESS(from, to) \
@@ -103,8 +106,7 @@
   MOV T3, offset+PTRACE_T3(reg); \
   MOV T4, offset+PTRACE_T4(reg); \
   MOV T5, offset+PTRACE_T5(reg); \
-  MOV T6, offset+PTRACE_T6(reg); \
-  MOV A0, offset+PTRACE_ORIGA0(reg); 
+  MOV T6, offset+PTRACE_T6(reg);
 
 #define FPREGS_LOAD(reg) \
   MOVD 0(reg), F0; \

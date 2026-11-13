@@ -26,5 +26,8 @@ import (
 type EpollEvent struct {
 	_      structs.HostLayout
 	Events uint32
-	Data   [2]int32
+	// RV64 aligns the __u64 data field to 8 bytes. Unlike amd64, its
+	// epoll_event is not packed: data starts at offset 8 and size is 16.
+	_    int32
+	Data [2]int32
 }

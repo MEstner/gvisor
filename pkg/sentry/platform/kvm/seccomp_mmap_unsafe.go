@@ -18,7 +18,9 @@
 package kvm
 
 import (
+	"runtime"
 	"unsafe"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -47,24 +49,26 @@ func seccompMmapHandler(context unsafe.Pointer) {
 		}
 
 		// Map the new region to the guest.
-		vr := region{
-			virtual: addr,
-			length:  length,
-		}
-		for virtual := vr.virtual; virtual < vr.virtual+vr.length; {
+		end := addr + length
+		for virtual := addr; virtual < end; {
 			physical, length, ok := translateToPhysical(virtual)
 			if !ok {
+				seccompMmapHandlerCnt.Add(-1)
 				// This must be an invalid region that was
 				// knocked out by creation of the physical map.
 				return
 			}
-			if virtual+length > vr.virtual+vr.length {
+			if virtual+length > end {
 				// Cap the length to the end of the area.
-				length = vr.virtual + vr.length - virtual
+				length = end - virtual
 			}
 
 			// Ensure the physical range is mapped.
-			m.mapPhysicalWithReadOnly(physical, length, readOnly)
+			if runtime.GOARCH == "riscv64" {
+				m.mapPhysicalMapping(physical, length, readOnly, true)
+			} else {
+				m.mapPhysicalWithReadOnly(physical, length, readOnly)
+			}
 			virtual += length
 		}
 	}
