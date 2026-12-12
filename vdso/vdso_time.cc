@@ -75,7 +75,14 @@ inline struct params* get_params() {
 
 inline struct params* get_params() {
   struct params* p = nullptr;
-  asm("la %0, _params": "=r"(p));
+  // In PIC code, la can use a GOT entry requiring a runtime relocation.
+  // The vDSO is mapped directly, so resolve the page-relative address at
+  // link time and prevent relaxation into an absolute address sequence.
+  asm(".option push\n"
+      ".option norelax\n"
+      "lla %0, _params\n"
+      ".option pop"
+      : "=r"(p));
   return p;
 }
 
