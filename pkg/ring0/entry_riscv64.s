@@ -141,8 +141,8 @@
   MOVD 232(reg), F29; \
   MOVD 240(reg), F30; \
   MOVD 248(reg), F31; \
-  MOVW 256(reg), A1;
-  WORD $0x00359073; // fscsr a1 
+  MOVW 256(reg), A1; \
+  WORD $0x00359073; // fscsr a1
 
 #define FPREGS_SAVE(reg) \
   MOVD F0, 0(reg); \
@@ -177,7 +177,7 @@
   MOVD F29, 232(reg); \
   MOVD F30, 240(reg); \
   MOVD F31, 248(reg); \
-  WORD $0x003025f3; \ // frcsr a1
+  WORD $0x003025f3; \
   MOVW A1, 256(reg);
 
 // Loads a register set.
@@ -298,6 +298,14 @@ TEXT ·kernelExitToUser(SB),NOSPLIT,$0
 	MOV	TP, CPU_REGISTERS+PTRACE_TP(T0)
 	MOV	T0, TP
 
+	// Preserve the supervisor FP context before loading application registers.
+	WORD	$0x100025f3 // csrr a1, sstatus
+	ORI	$0x6000, A1 // FS=Dirty: permit FP loads/stores in supervisor mode.
+	WORD	$0x10059073 // csrw sstatus, a1
+	MOV	CPU_FPSTATE(TP), T1
+	LOAD_KERNEL_ADDRESS(T1, T2)
+	FPREGS_SAVE(T2)
+
 	// Step2, switch to temporary stack.
 	LOAD_KERNEL_STACK
 
@@ -331,8 +339,8 @@ TEXT ·doKernelExitToUser(SB),NOSPLIT,$0
 	ORI	$0x20, A1 // set SPIE=1
 	ORI     $0x6000, A1 // set fs
 	WORD	$0x10059073 // csrw vsstatus, a1  // H-Extension: write vsstatus for VS-Mode
-	// Nested KVM under QEMU reports F/D enabled but traps FP loads/stores.
-	// Leave application FP state untouched in this compatibility mode.
+	MOV	CPU_APP_FPSTATE(TP), T1
+	FPREGS_LOAD(T1)
 	REGISTERS_LOAD_EXCEPT_T0(T0, 0)
 	// set tp
 	MOV	PTRACE_TP(T0), TP
@@ -366,7 +374,12 @@ TEXT ·vectors(SB),NOSPLIT,$0
 entry_from_user:
 	MOV	CPU_APP_ADDR(TP), T0
 	REGISTERS_SAVE_EXCEPT_T0(T0, 0)
-	// Nested KVM compatibility mode: do not execute FP save instructions.
+	// Snapshot the interrupted task before any supervisor code can use FP.
+	MOV	CPU_APP_FPSTATE(TP), T1
+	FPREGS_SAVE(T1)
+	MOV	CPU_FPSTATE(TP), T1
+	LOAD_KERNEL_ADDRESS(T1, T2)
+	FPREGS_LOAD(T2)
 	MOV	TP, T1
 	WORD	$0x14021273 // csrrw tp, sscratch, tp
 	MOV	TP, PTRACE_TP(T0)

@@ -361,6 +361,24 @@ func (c *vCPU) SwitchToUser(switchOpts ring0.SwitchOpts, info *linux.SignalInfo)
 		return nonCanonical(regs.Regs[2], int32(unix.SIGSEGV), info)
 	}
 
+	// The application FP buffer can be allocated after the initial memory-slot
+	// scan. Register its backing pages before supervisor FP loads/stores access
+	// it through the kernel mapping.
+	fpVirtual := uintptr(unsafe.Pointer(switchOpts.FloatingPointState.BytePointer()))
+	fpRemaining := uintptr(len(*switchOpts.FloatingPointState))
+	for fpRemaining != 0 {
+		physical, length, ok := translateToPhysical(fpVirtual)
+		if !ok {
+			return hostarch.NoAccess, fmt.Errorf("cannot translate application FP state %#x", fpVirtual)
+		}
+		if length > fpRemaining {
+			length = fpRemaining
+		}
+		c.machine.mapPhysical(physical, length)
+		fpVirtual += length
+		fpRemaining -= length
+	}
+
 	// Assign PCIDs.
 	if c.PCIDs != nil {
 		var requireFlushPCID bool // Force a flush?

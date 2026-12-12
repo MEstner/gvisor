@@ -35,13 +35,32 @@ type SignalContext64 struct {
 	FpRegs FpState
 }
 
-// FpregsContext is equivalent to union __riscv_fp_state on riscv64
-// compat_restore_fp_state() only support d extenstion at this time
-// (arch/riscv/include/uapi/asm/sigcontext.h).
+// FpState is equivalent to union __riscv_fp_state on riscv64.
+// Linux signal handling saves and restores its D-extension member
+// (arch/riscv/include/uapi/asm/ptrace.h and arch/riscv/kernel/signal.c).
 //
 // +marshal
 type FpState struct {
-	_ [528]byte
+	Regs [32]uint64
+	Fcsr uint32
+	// Retain the Linux FP union size, including its reserved extension space.
+	_ [268]byte
+}
+
+// copyFromFPState exports the Linux D-extension register layout to a signal frame.
+func (f *FpState) copyFromFPState(state fpu.State) {
+	for i := range f.Regs {
+		f.Regs[i] = hostarch.ByteOrder.Uint64(state[i*8 : (i+1)*8])
+	}
+	f.Fcsr = hostarch.ByteOrder.Uint32(state[256:260])
+}
+
+// copyToFPState imports application edits made before rt_sigreturn, as Linux does.
+func (f *FpState) copyToFPState(state fpu.State) {
+	for i, reg := range f.Regs {
+		hostarch.ByteOrder.PutUint64(state[i*8:(i+1)*8], reg)
+	}
+	hostarch.ByteOrder.PutUint32(state[256:260], f.Fcsr)
 }
 
 type DState struct {
@@ -81,6 +100,7 @@ func (c *Context64) SignalSetup(st *Stack, act *linux.SigAction, info *linux.Sig
 		},
 		Sigset: sigset,
 	}
+	uc.MContext.FpRegs.copyFromFPState(c.fpState)
 
 	ucSize := uc.SizeBytes()
 
@@ -147,6 +167,7 @@ func (c *Context64) SignalRestore(st *Stack, rt bool, featureSet cpuid.FeatureSe
 	l := len(c.sigFPState)
 	if l > 0 {
 		c.fpState = c.sigFPState[l-1]
+		uc.MContext.FpRegs.copyToFPState(c.fpState)
 		// NOTE(cl/133042258): State save requires that any slice
 		// elements from '[len:cap]' to be zero value.
 		c.sigFPState[l-1] = nil
